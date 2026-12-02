@@ -36,6 +36,7 @@ WORKER_CONTRACT_NAME = "worker_contract.json"
 WORKER_PROMPT_NAME = "worker_prompt.md"
 BODY_NAME = "raw_body_draft.md"
 FRONTMATTER_NAME = "candidate_frontmatter.json"
+_RAW_SOURCE_INDEX_CACHE: dict[tuple[str, int], dict[str, Path]] = {}
 WORKER_CONTRACT_VERSION = 1
 SOURCE_LINE_RE = re.compile(r"^source:\s*[\"']?(.*?)[\"']?\s*$", re.MULTILINE)
 SAFE_BATCH_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z_.-]{0,95}$")
@@ -347,20 +348,37 @@ def _frontmatter_source(raw_text: str) -> str:
     return match.group(1).strip() if match else ""
 
 
-def _find_raw_by_source(root: Path, source: str) -> Path | None:
-    if not source:
-        return None
+def _raw_source_index(root: Path) -> dict[str, Path]:
+    """source -> raw note path, built once per raw/clip mtime."""
     raw_root = root / "raw" / "clip"
     if not raw_root.exists():
-        return None
+        return {}
+    try:
+        stamp = raw_root.stat().st_mtime_ns
+    except OSError:
+        stamp = 0
+    key = (str(raw_root), stamp)
+    cached = _RAW_SOURCE_INDEX_CACHE.get(key)
+    if cached is not None:
+        return cached
+    index: dict[str, Path] = {}
     for path in sorted(raw_root.glob("*/*.md")):
         try:
             head = path.read_text(encoding="utf-8", errors="replace")[:16384]
         except OSError:
             continue
-        if _frontmatter_source(head) == source:
-            return path
-    return None
+        source = _frontmatter_source(head)
+        if source and source not in index:
+            index[source] = path
+    _RAW_SOURCE_INDEX_CACHE.clear()
+    _RAW_SOURCE_INDEX_CACHE[key] = index
+    return index
+
+
+def _find_raw_by_source(root: Path, source: str) -> Path | None:
+    if not source:
+        return None
+    return _raw_source_index(root).get(source)
 
 
 def _worker_payload(item: dict[str, Any], batch_root: Path) -> dict[str, Any]:
