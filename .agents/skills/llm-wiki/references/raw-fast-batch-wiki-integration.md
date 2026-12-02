@@ -85,6 +85,10 @@ Recovery reuses manifest-recorded paths only when the canonical content hash sti
 
 For ordinary single-paper clipping, keep using generated assemble/closeout previews. Single and batch flows share `ops.raw_fast_publish`; do not bypass it with direct `Path.write_text` for new canonical raw notes.
 
+### Pitfall: per-item source lookup makes closeout scale quadratically
+
+`ops.raw_fast_batch closeout` validated every staged item fast, then sat with **zero** notes published while holding `wiki_mutation.lock`; `ps` showed state `D` and `/proc/<pid>/wchan` = `p9_client_rpc`, with millions of voluntary context switches. Cause: `_find_raw_by_source` re-globbed `raw/clip/*/*.md` and opened every file's frontmatter head **once per item**, so a 100+ item batch over a 9p/WSL mount did N×M file opens before the first publish. Fix: build the source→path map once and key the cache on the `raw/clip` directory `mtime_ns` (`_raw_source_index`), then answer lookups from the dict — publishing then completes in well under the previous stall time. Verify a cache change against real data: look up a handful of already-published sources and assert the returned path equals the note that carries that `source:` line. If a closeout looks hung, check `wchan`/lock holdings before killing it, and confirm the manifest still reports `published` counts (not partial notes) before rerunning.
+
 ## What this file must not contain
 
 Do not duplicate exact CLI blocks here; canonical commands live in `references/raw-fast-closeout-ledger-contract.md`. Do not store transient source identifiers, queue snapshots, scratch execution handles, or trial-local performance numbers in this default reference.
